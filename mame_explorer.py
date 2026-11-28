@@ -16,7 +16,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,10 +51,44 @@ def is_archive(path: Path) -> bool:
 
 def extract_archive(archive: Path, cache_root: Path) -> Path:
     destination = cache_root / archive.stem
-    if not destination.exists():
-        destination.mkdir(parents=True)
-        shutil.unpack_archive(str(archive), str(destination))
+    marker = destination / ".mame-explorer-extracted"
+    if marker.exists():
+        return destination
+    if destination.exists():
+        # No marker: a leftover from an interrupted extraction (or from
+        # before the marker existed). Do not trust it; extract again.
+        if destination.is_dir():
+            shutil.rmtree(destination)
+        else:
+            destination.unlink()
+    cache_root.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{archive.stem}.tmp-", dir=cache_root))
+    try:
+        _unpack_safely(archive, tmp)
+        (tmp / marker.name).touch()
+        tmp.rename(destination)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return destination
+
+
+def _unpack_safely(archive: Path, destination: Path) -> None:
+    """Like shutil.unpack_archive, but members cannot escape the
+    destination (Zip Slip / Tar Slip): tar goes through tarfile's data
+    filter, zip members are checked to stay inside first."""
+    if zipfile.is_zipfile(archive):
+        root = destination.resolve()
+        with zipfile.ZipFile(archive) as zf:
+            for name in zf.namelist():
+                if not (root / name).resolve().is_relative_to(root):
+                    raise ValueError(f"unsafe archive member: {name}")
+            zf.extractall(destination)
+    elif tarfile.is_tarfile(archive):
+        with tarfile.open(archive) as tf:
+            tf.extractall(destination, filter="data")
+    else:
+        shutil.unpack_archive(str(archive), str(destination))
 
 
 def find_executable(base: Path) -> Path:
@@ -196,13 +233,13 @@ def software_node(software: ET.Element, rom_index: dict[str, list[str]] | None =
 
 
 def software_list_node(path: Path) -> Node:
+    root = ET.parse(path).getroot()
+
     def load() -> list[Node]:
-        root = ET.parse(path).getroot()
         if root.tag != "softwarelist":
             return [Node("Unsupported XML", [("path", str(path))])]
         return [software_node(software) for software in root.findall("software")]
 
-    root = ET.parse(path).getroot()
     label = root.get("description") or root.get("name") or path.name
     properties = element_properties(root, "Software List") + [("path", str(path))]
     return Node(label, properties, load)
@@ -554,6 +591,11 @@ def draw(
     height, width = screen.getmaxyx()
     visible_height = max(1, height - 2)
     left_width = width if not show_properties else max(30, width * 3 // 5)
+    if show_properties and left_width + 3 >= width:
+        # Too narrow for the properties pane (its minimum width would
+        # reach or pass the right edge): draw the tree full-width.
+        show_properties = False
+        left_width = width
     header = "MAME Explorer  Enter: open  Left: close  /: search  P: properties  Tab: CHD candidates  Q: quit"
     screen.addnstr(0, 0, header, width - 1)
     for i, (node, depth) in enumerate(rows[offset : offset + visible_height]):
@@ -733,7 +775,7 @@ def main_read(args: list[str]) -> None:
             summary = write_softwarelist_cache(parsed.path, cache_dir)
         else:
             summary = write_romdir_cache(parsed.path, cache_dir)
-    except (FileNotFoundError, ValueError, RuntimeError) as error:
+    except (FileNotFoundError, ValueError, RuntimeError, ET.ParseError, PermissionError, shutil.ReadError, tarfile.TarError) as error:
         parser.error(str(error))
         return
     print(summary)
@@ -812,14 +854,18 @@ def main_browse(args: list[str]) -> None:
     if parsed.package is not None:
         try:
             package = resolve_package(parsed.package)
-        except (FileNotFoundError, ValueError) as error:
+            roots = build_roots(package)
+        except (FileNotFoundError, ValueError, RuntimeError, ET.ParseError, PermissionError, shutil.ReadError, tarfile.TarError) as error:
             parser.error(str(error))
             return
-        roots = build_roots(package)
     else:
-        roots = build_roots_from_cache(cache_dir)
+        try:
+            roots = build_roots_from_cache(cache_dir)
+        except (ET.ParseError, OSError, shutil.ReadError) as error:
+            parser.error(str(error))
+            return
         if not roots:
-            parser.error("No cached data found. Run 'mame-explorer read arcade|softwarelist|romdir <path>' first.")
+            parser.error("No cached data found. Run 'mame_explorer.py read arcade|softwarelist|romdir <path>' first.")
             return
 
     preload_root_nodes(roots)
