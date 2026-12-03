@@ -52,11 +52,22 @@ def is_archive(path: Path) -> bool:
 def extract_archive(archive: Path, cache_root: Path) -> Path:
     destination = cache_root / archive.stem
     marker = destination / ".mame-explorer-extracted"
-    if marker.exists():
-        return destination
+    stat = archive.stat()
+    source_info = {
+        "path": str(archive.resolve()),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+    if marker.is_file():
+        try:
+            cached_source = json.loads(marker.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            cached_source = None
+        if cached_source == source_info:
+            return destination
     if destination.exists():
         # No marker: a leftover from an interrupted extraction (or from
-        # before the marker existed). Do not trust it; extract again.
+        # an outdated marker). Do not trust it; extract again.
         if destination.is_dir():
             shutil.rmtree(destination)
         else:
@@ -65,7 +76,9 @@ def extract_archive(archive: Path, cache_root: Path) -> Path:
     tmp = Path(tempfile.mkdtemp(prefix=f".{archive.stem}.tmp-", dir=cache_root))
     try:
         _unpack_safely(archive, tmp)
-        (tmp / marker.name).touch()
+        (tmp / marker.name).write_text(
+            json.dumps(source_info, sort_keys=True), encoding="utf-8"
+        )
         tmp.rename(destination)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -85,6 +98,10 @@ def _unpack_safely(archive: Path, destination: Path) -> None:
                     raise ValueError(f"unsafe archive member: {name}")
             zf.extractall(destination)
     elif tarfile.is_tarfile(archive):
+        if not callable(getattr(tarfile, "data_filter", None)):
+            raise RuntimeError(
+                "Safe tar extraction requires Python 3.10.12+, 3.11.4+, or 3.12+."
+            )
         with tarfile.open(archive) as tf:
             tf.extractall(destination, filter="data")
     else:

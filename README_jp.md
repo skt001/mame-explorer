@@ -11,6 +11,8 @@ English README: [`README.md`](README.md)
 
 ## 実行
 
+- 必要環境: Python 3.10.12 以上（3.10 系）、3.11.4 以上（3.11 系）、または 3.12 以上。標準ライブラリのみを使用する。tar アーカイブの安全な展開には標準ライブラリの `data` フィルターが必要。
+
 ```bash
 # 直接モード（毎回 -listxml と hash 検出）
 python mame_explorer.py <mame実行ファイル | 展開済みディレクトリ | アーカイブ>
@@ -27,7 +29,7 @@ python mame_explorer.py chd   # CHD mode（romdir キャッシュ必須・対応
 
 実行ファイルと `hash` が別ツリーに分かれる配置は `find_hash_dir` が候補パスとして扱う。候補に無い配置でも、`*.xml` を含む `hash` という名前のディレクトリが探索対象配下にあれば再帰的に見つける。`hash` が見つからない場合、Software Lists ルート自体がツリーに出ない。
 
-アーカイブを指定した場合、展開先は指定ファイルと同じ階層の `.mame-explorer-cache` ディレクトリで、既に展開済みならそれを再利用する。
+アーカイブを指定した場合、展開先は指定ファイルと同じ階層の `.mame-explorer-cache` ディレクトリ。元アーカイブのパス・サイズ・更新時刻が一致する場合のみ展開済みキャッシュを再利用し、アーカイブを更新すると再展開する。
 
 `read romdir` は CHD のファイル名とパスを Explorer の CHD mode 用に索引化するだけで、SHA-1 等のハッシュ検証は行わない。
 

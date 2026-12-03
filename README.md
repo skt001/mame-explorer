@@ -21,9 +21,11 @@ Japanese README: [`README_jp.md`](README_jp.md)
 
 The `romdir` cache records CHD file names and paths for Explorer-side filtering. It is not a ROM/CHD verification database.
 
+When using an archive, its extracted cache is reused only while the source path, size, and modification time match. Updating the archive triggers a fresh extraction.
+
 ## Requirements
 
-- Python 3.10+ (stdlib only: `curses`, `xml.etree`, etc.)
+- Python 3.10.12+ within the 3.10 series, 3.11.4+ within the 3.11 series, or 3.12+ (stdlib only). Tar archives require the standard library's `data` extraction filter.
 - A MAME installation or package that can run `-listxml` (and preferably ships `hash/*.xml`)
 
 Optional: `uv` for convenient running (`uv run mame-explorer ...`).
